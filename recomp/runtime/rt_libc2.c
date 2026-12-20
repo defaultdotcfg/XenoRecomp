@@ -70,7 +70,9 @@ SHIM(_ferror) { RET(0); }
 SHIM(_vfprintf) { extern int g_format(char *, size_t, const char *, VA *); VA va = { c, 0, ARG(2) }; char buf[4096]; g_format(buf, sizeof buf, S(ARG(1)), &va); if (ARG(0) >= 0x7f000001 && ARG(0) <= 0x7f000002) rt_log("%s", buf); RET(0); }
 SHIM(_vswprintf) { RET(0); }
 SHIM(_asprintf) { VA va = { c, 2, 0 }; char buf[4096]; int n = g_format(buf, sizeof buf, S(ARG(1)), &va); uint32_t p = g_strdup(buf); st32(ARG(0), p); RET(n); }
-SHIM(_rename) { RET((uint32_t)rename(S(ARG(0)), S(ARG(1)))); }
+/* POSIX rename() replaces an existing destination; the Windows CRT one fails with EEXIST. The game saves as "<file>.tmp" -> rename over "<file>", so
+ * with the CRT version every save after the first stayed in the .tmp and the next launch loaded the stale file. */
+SHIM(_rename) { RET(MoveFileExA(S(ARG(0)), S(ARG(1)), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) ? 0u : (uint32_t)-1); }
 SHIM(_read) { int r = _read((int)ARG(0), S(ARG(1)), ARG(2)); RET((uint32_t)r); }
 SHIM(_write) { int fd = (int)ARG(0); if (fd == 1 || fd == 2) { rt_log("%.*s", (int)ARG(2), S(ARG(1))); RET(ARG(2)); return; } RET((uint32_t)_write(fd, S(ARG(1)), ARG(2))); }
 SHIM(_fstat) {

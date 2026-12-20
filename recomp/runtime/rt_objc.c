@@ -175,8 +175,27 @@ static uint32_t singleton(const char *cname, const char *sel) {
 static void app_path(char *out, size_t cap, const char *rel) {
     char cwd[MAX_PATH]; GetCurrentDirectoryA(MAX_PATH, cwd); snprintf(out, cap, "%s%s%s", cwd, rel && *rel ? "\\" : "", rel ? rel : "");
 }
+/* One-time recovery for saves made before _rename replaced existing files: every save after the first was left in "<file>.tmp" while "<file>"
+ * stayed at the first save. If a .tmp is newer than its file, keep the old file as .bak and promote the .tmp. A marker makes it run once per save folder. */
+static void save_recover(const char *d) {
+    char mk[MAX_PATH]; snprintf(mk, sizeof mk, "%s\\.tmp-recovered", d);
+    if (GetFileAttributesA(mk) != INVALID_FILE_ATTRIBUTES) return;
+    char pat[MAX_PATH]; snprintf(pat, sizeof pat, "%s\\*.tmp", d); WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            char tmp[MAX_PATH], base[MAX_PATH], bak[MAX_PATH]; snprintf(tmp, sizeof tmp, "%s\\%s", d, fd.cFileName);
+            snprintf(base, sizeof base, "%s", tmp); base[strlen(base) - 4] = 0;
+            WIN32_FILE_ATTRIBUTE_DATA bd;
+            if (GetFileAttributesExA(base, GetFileExInfoStandard, &bd) && CompareFileTime(&fd.ftLastWriteTime, &bd.ftLastWriteTime) <= 0) continue;
+            snprintf(bak, sizeof bak, "%s.bak", base); CopyFileA(base, bak, FALSE);
+            if (MoveFileExA(tmp, base, MOVEFILE_REPLACE_EXISTING)) rt_log("[save] recovered %s from its .tmp\n", fd.cFileName);
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    HANDLE m = CreateFileA(mk, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL); if (m != INVALID_HANDLE_VALUE) CloseHandle(m);
+}
 static const char *docs_dir(void) {
-    static char d[MAX_PATH]; if (!d[0]) { char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, MAX_PATH); char *s = strrchr(exe, '\\'); if (s) *s = 0; const char *pr = rt_genv("XW_PROFILE"); extern char g_datadir[]; snprintf(d, sizeof d, "%s\\save", g_datadir[0] ? g_datadir : exe); _mkdir(d); if (pr && *pr) { size_t n = strlen(d); snprintf(d + n, sizeof d - n, "\\%s", pr); _mkdir(d); } }
+    static char d[MAX_PATH]; if (!d[0]) { char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, MAX_PATH); char *s = strrchr(exe, '\\'); if (s) *s = 0; const char *pr = rt_genv("XW_PROFILE"); extern char g_datadir[]; snprintf(d, sizeof d, "%s\\save", g_datadir[0] ? g_datadir : exe); _mkdir(d); if (pr && *pr) { size_t n = strlen(d); snprintf(d + n, sizeof d - n, "\\%s", pr); _mkdir(d); } save_recover(d); }
     return d;
 }
 
